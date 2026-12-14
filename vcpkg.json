@@ -1,0 +1,9 @@
+{
+  "name": "mirv-extended",
+  "version-string": "0.1.0",
+  "builtin-baseline": "c36b16e186507d561b18f6034d98639ec123cfda",
+  "dependencies": [
+    "minhook",
+    "nlohmann-json"
+  ]
+}
