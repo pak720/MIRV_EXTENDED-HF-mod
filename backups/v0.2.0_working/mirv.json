@@ -1,0 +1,6 @@
+{
+    "enabled": true,
+    "carrier_oid": "MDL_R3_MIRV_SILO",
+    "submunition_oid": "MDL_NUKE_04",
+    "warhead_count": 4
+}
