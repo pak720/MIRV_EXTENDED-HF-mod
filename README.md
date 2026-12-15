@@ -2,7 +2,7 @@
 
 Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strategic MIRV (1 → N)** missile behavior.
 
-> **Trạng thái kiểm thử hiện tại (`v0.5.0`):** Đã kiểm thử thực tế thành công **16/16 đầu đạn qua 4 trận liên tiếp** — spawn thẳng trên từng tàu mục tiêu, đổ bộ đồng loạt từ đỉnh màn hình, chặn triệt để lỗi nổ sớm trên cao (`0x3816A`), giữ nguyên máu `80/80` (`0x51DE0`). Đã sao lưu bản ổn định tại `backups/v0.5.0_working/`.
+> **Trạng thái kiểm thử hiện tại (`v0.6.0`):** Đã kiểm thử thực tế thành công đầy đủ **10/10 hook** — MIRV 1 → 4 bổ nhào đồng loạt thẳng trên từng tàu mục tiêu, giữ `strikeScene` mở thêm `2.0s` sau khi nổ hết đầu đạn, chặn nổ sớm (`0x3816A`), giữ máu `80/80` (`0x51DE0`), và sóng xung kích + EMP chiến lược `1000 km` (vòng đỏ sáng rõ toàn dải, thời lượng EMP tối đa `4.0h`, áp dụng độc quyền cho MIRV). Đã sao lưu bản ổn định tại `backups/v0.6.0_working/`.
 
 ---
 
@@ -26,10 +26,15 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
 5. **Buff máu & tốc độ lao xuống cho riêng đầu đạn MIRV (`v0.4.0` → `v0.5.0`):**
    - **Tăng độ bền thực sự (`warhead_health`, mặc định `80.0`):** Ghi đè `Body::m_health` (`+0x2C8`) / `Body::m_health_max` (`+0x2CC`) đồng thời hook `Body::SetHealth` (`RVA 0x51DE0`) để chặn lệnh reset máu về `10.0` của `case 10:` tại tick 0 (`callerRVA = 0x3840D`).
    - **Tốc độ lao siêu thanh tức thì (`warhead_dive_speed`, mặc định `3600.0`):** Gọi `Body::SetVelocity` (`RVA 0x51E20`) dọc theo hướng mũi ngay khi spawn, giúp đầu đạn lao thẳng xuống ở vận tốc cao ngay lập tức mà không mất 2 giây gia tốc từ `0`.
-6. **Cấu hình động qua JSON (`Modloader/config/mirv.json`):**
+6. **Sóng xung kích & EMP chiến lược độc quyền cho MIRV + Kéo dài `strikeScene` (`v0.6.0`):**
+   - **Bán kính sóng chiến lược tùy chỉnh (`strategic_blast_radius_km`, mặc định `1000.0` km):** Hook `CreateStrategicExplosion` (`RVA 0xF11B0`), tính lại `Missile::m_explosive` (`+0x2F0`) theo công thức $E = 70 \times (R_{\text{km}} / 0.7)^3$ **chỉ áp dụng khi `m_oid` khớp `carrier_oid`** (không ảnh hưởng tên lửa hạt nhân thường).
+   - **Vòng tròn đỏ sáng rõ suốt toàn dải (`HookExplosionRender`, `RVA 0x104BF0`):** Giữ alpha vòng sóng đỏ giảm tuyến tính mượt từ `100%` → `15%` tới tận mép `1000 km` thay vì mờ tàng hình ở ~`200 km`, và khôi phục `intensity` thật ngay sau khi vẽ.
+   - **Thời lượng EMP cân bằng cho cả địch lẫn người chơi (`emp_max_hours`, mặc định `4.0` giờ):** Hook `CalcEmpStrength` (`RVA 0x2123E0`) cho nhánh EMP (`maxCap > 100`), tạo hiệu ứng tắt radar & nhiễu EMP giảm mượt từ `4.0h` sát tâm về `0.8h` ở mép `1000 km`.
+   - **Kéo dài màn không kích (`strike_scene_extra_sec`, mặc định `2.0` giây):** Hook `UpdateMissileStrikeScene` (`RVA 0x2D4330`) giữ scene mở cho đến khi toàn bộ đầu đạn trong `ActiveStrikeMissilesVec` (`RVA 0x7FC73D8`) đã nổ hết, sau đó nán lại thêm `2.0s` (giới hạn an toàn tối đa `12s`).
+7. **Cấu hình động qua JSON (`Modloader/config/mirv.json`):**
    - Tự động tạo file cấu hình mặc định nếu chưa tồn tại.
-   - Cho phép chỉnh mọi thông số (`enabled`, `carrier_oid`/`carrier_oids`, `submunition_oid`, `warhead_count`, `independent_targeting`, `top_down_attack`, `spawn_above_target`, `top_down_altitude`, `salvo_spacing_x`, `warhead_health`, `warhead_dive_speed`) mà không cần biên dịch lại DLL.
-7. **Đóng gói độc lập & An toàn bộ nhớ:**
+   - Cho phép chỉnh mọi thông số (`enabled`, `carrier_oid`/`carrier_oids`, `submunition_oid`, `warhead_count`, `independent_targeting`, `top_down_attack`, `spawn_above_target`, `top_down_altitude`, `salvo_spacing_x`, `warhead_health`, `warhead_dive_speed`, `strategic_blast_radius_km`, `emp_max_hours`, `strike_scene_extra_sec`) mà không cần biên dịch lại DLL.
+8. **Đóng gói độc lập & An toàn bộ nhớ:**
    - Biên dịch bản Release x64 liên kết tĩnh (`x64-windows-static` + `/MT`) — chỉ cần duy nhất 1 file `mirv_extended.dll`, không cần DLL phụ thuộc ngoài.
    - Tự động chờ SteamStub giải mã xong `.text` trước khi gắn hook.
    - Toàn bộ thao tác đọc/ghi bộ nhớ game được bọc SEH (`__try / __except`).
@@ -38,6 +43,13 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
 ---
 
 ## Cập nhật phiên bản (Changelog)
+
+### `v0.6.0` — Strategic 1000km MIRV EMP Wave, Persistent Red Ring & Extended Strike Scene
+- **Sóng xung kích & EMP chiến lược độc quyền MIRV (`CreateStrategicExplosion`, `RVA 0xF11B0`):** Thêm `"strategic_blast_radius_km": 1000.0`, chỉ áp dụng cho `carrier_oid` (bỏ qua hoàn toàn tên lửa thường như `MDL_NUKE_01`).
+- **Hiển thị vòng đỏ rõ tới mép sóng (`ExplosionRender`, `RVA 0x104BF0`):** Chống mờ sớm do suy giảm $1/R^3$, giữ vòng đỏ sáng rõ từ `0 km` → `1000 km`.
+- **Cân bằng thời lượng EMP (`CalcEmpStrength`, `RVA 0x2123E0`):** Thêm `"emp_max_hours": 4.0` (giảm mượt `4.0h` → `0.8h` trên toàn bán kính cho cả hạm đội địch lẫn người chơi, không bị tràn số).
+- **Kéo dài `strikeScene` (`UpdateMissileStrikeScene`, `RVA 0x2D4330`):** Thêm `"strike_scene_extra_sec": 2.0`, giữ màn không kích mở đến khi toàn bộ đầu đạn MIRV nổ xong rồi nán thêm `2.0` giây.
+- Đã kiểm thử thực tế đạt **10/10 hook `MH_OK`** và sao lưu vào `backups/v0.6.0_working/`.
 
 ### `v0.5.0` — Target-Aligned Simultaneous Dive, Airburst Guard & True HP Fix
 - **Spawn thẳng trên từng tàu mục tiêu (`spawn_above_target: true`):** Thêm `ReadCreatureCenterXY` đọc tọa độ thực từ `Creature + 0x1330` (vector linh kiện của tàu), căn độ cao theo cả `shipY` để các tàu đứng tách biệt (`|Δx| >= 220`) bị đánh đồng loạt cùng lúc, còn các đầu đạn trùng tàu được giãn tầng `>= 1200` đơn vị.
@@ -70,11 +82,15 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
 | Tên hàm | RVA | Chữ ký | Mục đích |
 |---|---|---|---|
 | `InitMissileStrikeScene` | `0x2D45C0` | `void __fastcall(void)` | Nhân `m_count` của tên lửa chiến lược khi vào scene tàu địch đánh chặn (`Missile.seria`) |
+| `UpdateMissileStrikeScene` | `0x2D4330` | `bool __fastcall(void)` | Giữ scene mở đến khi toàn bộ đầu đạn MIRV nổ xong + nán thêm `strike_scene_extra_sec` giây |
 | `InitCraftsVsMissileScene` | `0x2D0D20` | `void __fastcall(void)` | Nhân `m_count` của tên lửa chiến lược khi vào scene máy bay đánh chặn (`CraftsVsMissile.seria`) |
 | `DefinePartEx` | `0x21B190` | `void* __fastcall(void*, const char*, void*, int)` | Hoán đổi `carrier_oid` → `submunition_oid` trong lúc sinh đầu đạn MIRV |
 | `AssignMissileTargetAndLogic` | `0x263700` | `void __fastcall(void*, void*)` | Gán mục tiêu riêng biệt (`Body + 0x490`), đặt tọa độ bổ nhào trên từng tàu và buff tốc độ/máu |
 | `Body::OnDestroy` | `0x23AC0` | `void __fastcall(void*)` | Chặn kích nổ sớm chỉ xét trục `X` (`0x3816A`) khi `dist2D > 300` và ghi log chẩn đoán `[MIRV-DETONATE]` |
 | `Body::SetHealth` | `0x51DE0` | `void __fastcall(void*, float)` | Chặn lệnh reset máu về `10.0` ở tick 0 (`0x3840D`) để giữ nguyên `warhead_health` cho đầu đạn MIRV |
+| `CreateStrategicExplosion` | `0xF11B0` | `void __fastcall(void*, float, uint32_t)` | Ghi đè `Missile::m_explosive` (`+0x2F0`) để chỉnh bán kính sóng chiến lược độc quyền cho MIRV |
+| `Explosion::Render` | `0x104BF0` | `void __fastcall(void*)` | Giữ vòng tròn đỏ sóng EMP/xung kích sáng rõ suốt dải `0 km` → `R_max` |
+| `CalcEmpStrength` | `0x2123E0` | `float __fastcall(float, float, float)` | Cân bằng cường độ & thời lượng EMP (`emp_max_hours`) trên toàn bán kính cho cả địch lẫn người chơi |
 
 ### Hàm nội bộ được gọi & Địa chỉ toàn cục / Offset Struct
 | Tên | Địa chỉ / Offset | Kiểu | Mô tả |
@@ -86,6 +102,7 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
 | `IsShipAlive` | RVA `0x73450` | `bool __fastcall(void*)` | Kiểm tra tàu địch trong danh sách phòng thủ còn sống / hợp lệ |
 | `StrikeFromRight` | RVA `0x3C2B69` | `uint8_t` | Hướng tấn công vào scene (`0` = trái `-1500`, `1` = phải `+1500`) |
 | `IncomingMissilesVec` | RVA `0x3A159C0` | `std::vector<Link>` | Danh sách tên lửa chiến lược đang lao tới (`begin` tại `+0x00`, `end` tại `+0x08`) |
+| `ActiveStrikeMissilesVec` | RVA `0x7FC73D8` | `std::vector<Link>` | Danh sách đầu đạn `Body*` đang còn bay trong màn không kích |
 | `DefendingShipsVec` | RVA `0x3FAA5D8` | `std::vector<Link>` | Danh sách tàu địch phòng thủ trong tactical strike scene (`stride = 0x18`, `Creature*` tại `+0x08`) |
 | `Body::x` / `Body::y` | `+0x128` / `+0x12C` | `float` | Tọa độ hiện tại của `Body` trong tactical scene |
 | `Body::angle` | `+0x138` | `float` | Góc mũi hiện tại của `Body` (radian) |
@@ -96,6 +113,8 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
 | `Link::target` | `+0x08` | `Missile*` | Con trỏ tới đối tượng tên lửa chiến lược |
 | `Missile::m_count` | `+0x248` | `int32_t` | Số lượng tên lửa sẽ spawn vào tactical scene (game tự đặt về `0` sau khi spawn xong) |
 | `Missile::m_oid` | `+0x2B8` | `EscadraString` | Chuỗi định danh tên lửa theo layout MSVC `std::string` (`len` ở `+0x10`, `cap` ở `+0x18`, heap nếu `cap > 15`) |
+| `Missile::m_explosive` | `+0x2F0` | `float` | Cường độ nổ chiến lược dùng để tạo vòng sóng xung kích & EMP |
+| `Explosion::intensity` / `radius` / `explosive` / `is_nuclear` | `+0x24C` / `+0x254` / `+0x258` / `+0x260` | `float` / `uint8_t` | Trạng thái vòng sóng hạt nhân chiến lược (`1` đơn vị bán kính = `0.7 km`) |
 
 ---
 
@@ -122,7 +141,10 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
        "top_down_altitude": 1400.0,
        "salvo_spacing_x": 450.0,
        "warhead_health": 80.0,
-       "warhead_dive_speed": 3600.0
+       "warhead_dive_speed": 3600.0,
+       "strategic_blast_radius_km": 1000.0,
+       "emp_max_hours": 4.0,
+       "strike_scene_extra_sec": 2.0
    }
    ```
    - `submunition_oid`: Để chuỗi rỗng `""` nếu muốn sinh `warhead_count` bản sao của chính `carrier_oid`.
@@ -134,6 +156,9 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
    - `salvo_spacing_x`: Khoảng giãn cách giữa các đầu đạn (`0`–`2000`, mặc định `450.0`).
    - `warhead_health`: Máu đầu đạn MIRV (`0` = giữ nguyên mặc định game, tối đa `10000`, mặc định `80.0`).
    - `warhead_dive_speed`: Vận tốc lao xuống ban đầu (`0` = giữ nguyên mặc định game, tối đa `15000`, mặc định `3600.0`).
+   - `strategic_blast_radius_km`: Bán kính sóng xung kích & EMP trên bản đồ chiến lược độc quyền cho MIRV (`0` = mặc định game, tối đa `2000`, mặc định `1000.0` km).
+   - `emp_max_hours`: Thời lượng EMP tối đa ở sát tâm nổ (`0`–`72` giờ trong game, mặc định `4.0` giờ, giảm mượt về `20%` ở mép bán kính).
+   - `strike_scene_extra_sec`: Số giây giữ mở thêm màn không kích sau khi toàn bộ đầu đạn MIRV nổ xong (`0`–`10` giây, mặc định `2.0` giây).
 
 ---
 
@@ -141,6 +166,7 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
 
 | Phiên bản | Thư mục | Mô tả |
 |---|---|---|
+| `v0.6.0` | `backups/v0.6.0_working/` | Bản hoàn chỉnh 10/10 hook: MIRV Top-Down đồng loạt + Airburst Guard + True HP 80 + EMP 1000km (4h, vòng đỏ toàn dải) + Extended Strike Scene (+2s) |
 | `v0.5.0` | `backups/v0.5.0_working/` | Spawn thẳng trên từng tàu + Đổ bộ đồng loạt thông minh + Chặn nổ sớm `0x3816A` + Giữ nguyên máu `80/80` (`0x51DE0`) |
 | `v0.4.0` | `backups/v0.4.0_working/` | MIRV 1→N + Independent Targeting + Top-Down Reentry + Staggered Formation + Health/Speed Buffs |
 | `v0.2.0` | `backups/v0.2.0_working/` | MIRV 1→N cơ bản (chưa có independent targeting & top-down) |
