@@ -2,7 +2,7 @@
 
 Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strategic MIRV (1 → N)** missile behavior.
 
-> **Trạng thái kiểm thử hiện tại (`v0.7.0`):** Đã kiểm thử thực tế thành công đầy đủ **11/11 hook** — MIRV 1 → 4 bổ nhào đồng loạt thẳng trên từng tàu mục tiêu, giữ `strikeScene` mở thêm `2.0s` sau khi nổ hết đầu đạn, chặn nổ sớm (`0x3816A`), giữ máu `80/80` (`0x51DE0`), sóng xung kích + EMP chiến lược `1000 km` (vòng đỏ sáng rõ toàn dải, thời lượng EMP tối đa `4.0h`, áp dụng độc quyền cho MIRV), sửa triệt để lỗi bóp sát thương hạt nhân lên tàu địch (`callerRVA = 0x1162D1`), và ghi log BDA chiến lược `[MIRV-BDA]` (kiểm chứng tiêu diệt **15/15 tàu địch** qua 4 hạm đội liên tiếp). Đã sao lưu bản ổn định tại `backups/v0.7.0_working/`.
+> **Trạng thái kiểm thử hiện tại (`v0.8.2`):** Đã kiểm thử thực tế thành công đầy đủ **12/12 hook** — hỗ trợ đồng thời 2 biến thể MIRV độc lập qua mảng `variants`: **Nuclear MIRV (`MDL_R3_MIRV_SILO` → 6× `MDL_NUKE_04`, 4 quả nhắm thẳng từng tàu + 2 quả bọc sườn trái/phải `x = ±1250`, bổ nhào siêu thanh `3600 u/s`, sóng xung kích + EMP `1000 km`)** và **Conventional MIRV (`MDL_R3_MIRV_CONV_SILO` → 6× `MDL_MIRV_X32_CONV`, chế độ ngắm laser dọc thủ công `manual_aim` `20000 u/s` + HUD `Warheads: X` góc trên trái)**, cùng **khung vuông vàng highlight toàn bộ mục tiêu còn sống trong strike scene** (dùng `GetNodeScreenPos` `0x48B10` ngay trong `HUD::Render`) và cơ chế phá trần tốc độ Box2D (`2000 u/s`) kèm Bullet CCD không xuyên tàu. Đã sao lưu bản ổn định tại `backups/v0.8.2_working/`.
 
 ---
 
@@ -32,10 +32,15 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
    - **Thời lượng EMP cân bằng cho cả địch lẫn người chơi (`emp_max_hours`, mặc định `4.0` giờ):** Hook `CalcEmpStrength` (`RVA 0x2123E0`) lọc chính xác theo return address `0x1162D1` (chỉ nhánh EMP trong `Explosion::Update`, không chạm vào sát thương vật lý phá tàu tại `0xE6B75`), tạo hiệu ứng tắt radar & nhiễu EMP giảm mượt từ `4.0h` sát tâm về `0.8h` ở mép `1000 km` trong khi tàu địch vẫn ăn trọn sát thương hạt nhân (`999.0`).
    - **Ghi log đánh giá thiệt hại chiến lược (`[MIRV-BDA]`):** Hook `ApplyNukeFleet` (`RVA 0xF0CC0`) ghi lại chính xác tên hạm đội, khoảng cách tới tâm nổ, và số tàu trước/sau khi sóng nổ quét qua (`X -> Y ship(s), Z DESTROYED, Y SURVIVED`).
    - **Kéo dài màn không kích (`strike_scene_extra_sec`, mặc định `2.0` giây):** Hook `UpdateMissileStrikeScene` (`RVA 0x2D4330`) giữ scene mở cho đến khi toàn bộ đầu đạn trong `ActiveStrikeMissilesVec` (`RVA 0x7FC73D8`) đã nổ hết, sau đó nán lại thêm `2.0s` (giới hạn an toàn tối đa `12s`).
-7. **Cấu hình động qua JSON (`Modloader/config/mirv.json`):**
+7. **Biến thể Conventional MIRV (`MDL_R3_MIRV_CONV_SILO`) & Chế độ ngắm thủ công `manual_aim` (`v0.8.0`):**
+   - **Linh kiện & đầu đạn tách biệt hoàn toàn:** Thêm silo riêng `MDL_R3_MIRV_CONV_SILO` (dùng chung sprite `nuke_r3_mirv`, giá `5000`, thêm vào `OL.seria`, `parts.seria`, `Shipworks.json`) và đầu đạn con riêng `MDL_MIRV_X32_CONV` (`explosive = 1900`, `ap = 180`), không làm thay đổi `MDL_NUKE_X32_CONV` gốc của game.
+   - **Ngắm laser thẳng đứng & Bấm chuột phóng từng quả (`entry_mode: "manual_aim"`):** Hook `HUD::Render` (`RVA 0x29A7D0`) để vẽ tia laser dọc từ mép trên màn hình xuống đất (lõi trắng `0.6px` + viền sáng xanh `1.8px` + tâm ngắm chữ thập) bám theo con trỏ ảo nội bộ của game (`DAT_1403C0D40` qua `GetNodeScreenPos` `0x48B10` + `ScreenToWorld` `0x1A8670`). Bấm chuột trái để phóng lần lượt từng đầu đạn lao thẳng đứng xuống mục tiêu (`logic = 0`, tự nạp `explosive/ap/blastType = 1`), scene tự giữ mở đến khi bắn hết và mọi đầu đạn nổ xong + `strike_scene_extra_sec`.
+   - **HUD đếm đầu đạn góc trên trái (`Warheads: X`) & Khung vuông vàng highlight mục tiêu (`v0.8.1`):** Vẽ trực tiếp bên trong `HUD::Render` (`RVA 0x29A7D0`) bảng `Warheads: X` bằng font native (`vcr_21` / `dinpro_*`) và khung vuông màu vàng sáng `52×52 px` (`#FFF070`) bám chính xác từng tàu địch còn sống qua `GetNodeScreenPos` (`RVA 0x48B10`) trong cả strike scene Nuclear MIRV lẫn CONV MIRV (tự động tắt khi tàu bị tiêu diệt).
+   - **Cơ chế phá trần tốc độ Box2D (`2000 u/s` → `5000`–`20000 u/s`) cho cả 2 loại MIRV:** Vượt giới hạn cứng `100 m/s` (`2000 u/s`) của Box2D bằng cách cập nhật vị trí siêu thanh ở vùng không trung (`y < -150`) rồi bàn giao cho Box2D Bullet CCD (`e_bulletFlag = 0x0008`) khi vào vùng tàu (`y >= -150`) để nổ chuẩn xác không bị xuyên vỏ tàu.
+8. **Cấu hình động đa biến thể qua JSON (`Modloader/config/mirv.json`):**
    - Tự động tạo file cấu hình mặc định nếu chưa tồn tại.
-   - Cho phép chỉnh mọi thông số (`enabled`, `carrier_oid`/`carrier_oids`, `submunition_oid`, `warhead_count`, `independent_targeting`, `top_down_attack`, `spawn_above_target`, `top_down_altitude`, `salvo_spacing_x`, `warhead_health`, `warhead_dive_speed`, `strategic_blast_radius_km`, `emp_max_hours`, `strike_scene_extra_sec`) mà không cần biên dịch lại DLL.
-8. **Đóng gói độc lập & An toàn bộ nhớ:**
+   - Hỗ trợ mảng `variants` cấu hình độc lập cho từng loại tên lửa mang (`carrier_oid`, `submunition_oid`, `warhead_count`, `strategic_blast_radius_km`, `warhead_dive_speed`, `vertical_stagger`, `spawn_above_target`, `entry_mode`, `interval_sec`) mà không cần biên dịch lại DLL.
+9. **Đóng gói độc lập & An toàn bộ nhớ:**
    - Biên dịch bản Release x64 liên kết tĩnh (`x64-windows-static` + `/MT`) — chỉ cần duy nhất 1 file `mirv_extended.dll`, không cần DLL phụ thuộc ngoài.
    - Tự động chờ SteamStub giải mã xong `.text` trước khi gắn hook.
    - Toàn bộ thao tác đọc/ghi bộ nhớ game được bọc SEH (`__try / __except`).
@@ -44,6 +49,23 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
 ---
 
 ## Cập nhật phiên bản (Changelog)
+
+### `v0.8.2` — Nuclear MIRV 6-Warhead Salvo with Left/Right Flankers (`3600 u/s`)
+- **Nâng số đầu đạn Nuclear MIRV (`MDL_R3_MIRV_SILO`) từ `4` → `6` quả (`warhead_dive_speed: 3600.0`):**
+  - 4 quả đầu (`#1`–`#4`) spawn thẳng phía trên từng tàu mục tiêu được phân công.
+  - 2 quả cuối (`#5`, `#6`) luôn spawn cố định ở mép trên bên trái (`x = -1250`) và mép trên bên phải (`x = +1250`) của strike scene, bổ nhào thẳng đứng xuống (có tự giãn tầng nếu trùng cột với tàu ở rìa).
+- Đã kiểm thử thực tế thành công và sao lưu vào `backups/v0.8.2_working/`.
+
+### `v0.8.1` — Strike Scene Yellow Square Target Highlighting
+- **Highlight toàn bộ tàu mục tiêu trong strike scene (`DrawStrikeTargetBoxes` trong `HookHudRender` `0x29A7D0`):** Chiếu tọa độ từng tàu địch còn sống (`DefendingShipsVec` / `ActiveStrikeShipsVec`, kiểm tra `IsShipAlive`) bằng `GetNodeScreenPos` (`RVA 0x48B10`) để vẽ khung vuông màu vàng sáng `52×52 px` (`#FFF070`, nét `2.0px`) chuẩn màn hình, giúp người chơi dễ nhìn vị trí mục tiêu khi ngắm laser `manual_aim` và theo dõi tàu nổ trong cả 2 biến thể MIRV.
+- Đã kiểm thử thực tế thành công và sao lưu vào `backups/v0.8.1_working/`.
+
+### `v0.8.0` — Conventional MIRV (`manual_aim` Laser), Native `Warheads: X` HUD & Box2D Hypersonic Cap-Breaker
+- **Thêm biến thể Conventional MIRV độc lập (`MDL_R3_MIRV_CONV_SILO` → 6× `MDL_MIRV_X32_CONV`):** Hỗ trợ mảng `variants` trong `mirv.json` cho phép cấu hình riêng biệt từng loại MIRV (số đầu đạn, tốc độ, bán kính EMP, chế độ bay). Đầu đạn `MDL_MIRV_X32_CONV` tách riêng hoàn toàn khỏi `MDL_NUKE_X32_CONV` vanilla.
+- **Chế độ ngắm thủ công bằng tia laser thẳng đứng (`entry_mode: "manual_aim"`):** Hook `HUD::Render` (`RVA 0x29A7D0`) vẽ tia laser mảnh (lõi trắng `0.6px` + glow `1.8px`) kèm tâm ngắm bám theo con trỏ ảo của game (`DAT_1403C0D40`), giữ các đầu đạn dự trữ ngoài màn hình và phóng thẳng đứng xuống tại cột `X` người chơi bấm chuột trái (có kích nổ trực tiếp `explosive = 1900`, `ap = 180`, `blastType = 1`).
+- **HUD góc trên trái `Warheads: X`:** Vẽ khung bán trong suốt viền hổ phách + chữ `Warheads: X` bằng font native của HighFleet (`vcr_21` / `dinpro_*`) ngay trong HUD render pass (`0x29A7D0`).
+- **Phá trần tốc độ Box2D (`100 m/s` = `2000 u/s`) cho cả Nuclear MIRV (`5000 u/s`) & CONV MIRV (`20000 u/s`):** Cập nhật vị trí rơi siêu thanh ở độ cao `y < -150` và bật Box2D Bullet CCD (`b2Body + 0x04 |= 0x0008`) khi tiến vào vùng tàu để vừa lao siêu nhanh vừa không bị xuyên tàu.
+- Đã kiểm thử thực tế đạt **12/12 hook `MH_OK`** và sao lưu vào `backups/v0.8.0_working/`.
 
 ### `v0.7.0` — Fix Enemy Nuclear Blast Damage Cap & Strategic Fleet BDA Logging
 - **Sửa lỗi bóp nhầm sát thương hạt nhân lên tàu địch (`HookCalcEmpStrength`, `RVA 0x2123E0`):** Trước đây bộ lọc `maxCap > 100.0f` bắt nhầm cả lời gọi sát thương vật lý lên tàu AI (`0xE6B75`, vốn cũng truyền `maxCap = 999.0f`), khiến tàu địch chỉ nhận `~0.26` sát thương. Đã chuyển sang lọc chính xác theo `_ReturnAddress()` == `0x1162D1` (nhánh EMP duy nhất trong `Explosion::Update`), giữ nguyên sát thương vật lý hạt nhân toàn phần ở cả tâm nổ lẫn bán kính rộng.
@@ -98,6 +120,7 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
 | `ApplyNukeFleet` | `0xF0CC0` | `void __fastcall(void*, float, float, float, uint8_t)` | Ghi log BDA chiến lược `[MIRV-BDA]` (số tàu trước/sau khi sóng nổ hạt nhân đánh trúng hạm đội) |
 | `Explosion::Render` | `0x104BF0` | `void __fastcall(void*)` | Giữ vòng tròn đỏ sóng EMP/xung kích sáng rõ suốt dải `0 km` → `R_max` |
 | `CalcEmpStrength` | `0x2123E0` | `float __fastcall(float, float, float)` | Cân bằng thời lượng EMP (`emp_max_hours`) chỉ tại caller `0x1162D1`, không bóp sát thương vật lý tại `0xE6B75` |
+| `HUD::Render` | `0x29A7D0` | `void __fastcall(void*)` | Vẽ tia laser ngắm dọc `manual_aim` và bảng HUD góc trên trái `Warheads: X` ngay trong HUD render pass đang mở |
 
 ### Hàm nội bộ được gọi & Địa chỉ toàn cục / Offset Struct
 | Tên | Địa chỉ / Offset | Kiểu | Mô tả |
@@ -122,7 +145,10 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
 | `Missile::m_oid` | `+0x2B8` | `EscadraString` | Chuỗi định danh tên lửa theo layout MSVC `std::string` (`len` ở `+0x10`, `cap` ở `+0x18`, heap nếu `cap > 15`) |
 | `Missile::m_explosive` | `+0x2F0` | `float` | Cường độ nổ chiến lược dùng để tạo vòng sóng xung kích & EMP |
 | `Explosion::intensity` / `radius` / `explosive` / `is_nuclear` | `+0x24C` / `+0x254` / `+0x258` / `+0x260` | `float` / `uint8_t` | Trạng thái vòng sóng hạt nhân chiến lược (`1` đơn vị bán kính = `0.7 km`) |
-| `Body::explosive` / `blast_type` | `+0x2DC` / `+0x2E4` | `float` / `int32_t` | Cường độ nổ và loại vụ nổ của đầu đạn (`4` = nuclear) |
+| `Body::explosive` / `ap` / `blast_type` | `+0x2DC` / `+0x2E0` / `+0x2E4` | `float` / `float` / `int32_t` | Cường độ nổ, xuyên giáp và loại vụ nổ của đầu đạn (`1` = conventional, `4` = nuclear) |
+| `Body::b2Body` | `+0x178` | `b2Body*` | Con trỏ thân vật lý Box2D (`m_flags` `uint16_t` tại `+0x04`, `e_bulletFlag = 0x0008` bật CCD) |
+| `ScreenToWorld` / `GetNodeScreenPos` | RVA `0x1A8670` / `0x48B10` | hàm nội bộ | Chuyển tọa độ con trỏ ảo `DAT_1403C0D40` (`RVA 0x3C0D40`) sang tọa độ thế giới trong strike scene |
+| `DrawThickLine` / `GetGameFont` / `DrawFontText` | RVA `0x248BA0` / `0x1A8710` / `0x16F290` | hàm nội bộ | Vẽ đường laser world-space, khung HUD screen-space và chữ bằng font native của game |
 | `Fleet::ship_count` | `+0x108` | `size_t` | Số lượng tàu hiện có trong hạm đội trên bản đồ chiến lược (dùng để tính BDA trước/sau nổ) |
 
 ---
@@ -137,7 +163,7 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
    ```text
    <HighFleet>\Modloader\config\mirv.json
    ```
-3. Ví dụ cấu hình `mirv.json`:
+3. Ví dụ cấu hình `mirv.json` (hỗ trợ đa biến thể `variants`):
    ```json
    {
        "enabled": true,
@@ -153,7 +179,33 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
        "warhead_dive_speed": 3600.0,
        "strategic_blast_radius_km": 1000.0,
        "emp_max_hours": 4.0,
-       "strike_scene_extra_sec": 2.0
+       "strike_scene_extra_sec": 2.0,
+       "variants": [
+           {
+               "carrier_oid": "MDL_R3_MIRV_SILO",
+               "submunition_oid": "MDL_NUKE_04",
+               "warhead_count": 6,
+               "strategic_blast_radius_km": 1000.0,
+               "warhead_dive_speed": 3600.0,
+               "vertical_stagger": 1200.0,
+               "spawn_above_target": true,
+               "force_ballistic_logic": false,
+               "entry_mode": "above_target",
+               "interval_sec": 0.0
+           },
+           {
+               "carrier_oid": "MDL_R3_MIRV_CONV_SILO",
+               "submunition_oid": "MDL_MIRV_X32_CONV",
+               "warhead_count": 6,
+               "strategic_blast_radius_km": 0.0,
+               "warhead_dive_speed": 20000.0,
+               "vertical_stagger": 200.0,
+               "spawn_above_target": false,
+               "force_ballistic_logic": false,
+               "entry_mode": "manual_aim",
+               "interval_sec": 0.0
+           }
+       ]
    }
    ```
    - `submunition_oid`: Để chuỗi rỗng `""` nếu muốn sinh `warhead_count` bản sao của chính `carrier_oid`.
@@ -175,6 +227,9 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
 
 | Phiên bản | Thư mục | Mô tả |
 |---|---|---|
+| `v0.8.2` | `backups/v0.8.2_working/` | Nâng Nuclear MIRV lên 6 đầu đạn (`3600 u/s`): 4 quả trên mục tiêu + 2 quả bọc sườn mép trên trái/phải (`x = ±1250`) |
+| `v0.8.1` | `backups/v0.8.1_working/` | Bản `v0.8.0` + khung vuông màu vàng `52×52 px` highlight toàn bộ tàu mục tiêu còn sống trong strike scene (dùng `GetNodeScreenPos` `0x48B10`) |
+| `v0.8.0` | `backups/v0.8.0_working/` | Bản hoàn chỉnh 12/12 hook: thêm biến thể CONV MIRV (`manual_aim` laser dọc + HUD `Warheads: X` trong `HUD::Render` `0x29A7D0`), phá trần tốc độ Box2D (`5000 u/s` Nuke / `20000 u/s` CONV) + Bullet CCD |
 | `v0.7.0` | `backups/v0.7.0_working/` | Bản hoàn chỉnh 11/11 hook: sửa lỗi bóp sát thương nuke lên tàu AI (`0x1162D1`) + log BDA chiến lược `[MIRV-BDA]` (`0xF0CC0`), kiểm chứng diệt 100% tàu địch |
 | `v0.6.0` | `backups/v0.6.0_working/` | Bản hoàn chỉnh 10/10 hook: MIRV Top-Down đồng loạt + Airburst Guard + True HP 80 + EMP 1000km (4h, vòng đỏ toàn dải) + Extended Strike Scene (+2s) |
 | `v0.5.0` | `backups/v0.5.0_working/` | Spawn thẳng trên từng tàu + Đổ bộ đồng loạt thông minh + Chặn nổ sớm `0x3816A` + Giữ nguyên máu `80/80` (`0x51DE0`) |

@@ -1,0 +1,42 @@
+{
+    "enabled": true,
+    "carrier_oid": "MDL_R3_MIRV_SILO",
+    "submunition_oid": "MDL_NUKE_04",
+    "warhead_count": 4,
+    "independent_targeting": true,
+    "top_down_attack": true,
+    "spawn_above_target": true,
+    "top_down_altitude": 1400.0,
+    "salvo_spacing_x": 450.0,
+    "warhead_health": 80.0,
+    "warhead_dive_speed": 3600.0,
+    "strategic_blast_radius_km": 1000.0,
+    "emp_max_hours": 4.0,
+    "strike_scene_extra_sec": 2.0,
+    "variants": [
+        {
+            "carrier_oid": "MDL_R3_MIRV_SILO",
+            "submunition_oid": "MDL_NUKE_04",
+            "warhead_count": 4,
+            "strategic_blast_radius_km": 1000.0,
+            "warhead_dive_speed": 5000.0,
+            "vertical_stagger": 1200.0,
+            "spawn_above_target": true,
+            "force_ballistic_logic": false,
+            "entry_mode": "above_target",
+            "interval_sec": 0.0
+        },
+        {
+            "carrier_oid": "MDL_R3_MIRV_CONV_SILO",
+            "submunition_oid": "MDL_MIRV_X32_CONV",
+            "warhead_count": 6,
+            "strategic_blast_radius_km": 0.0,
+            "warhead_dive_speed": 20000.0,
+            "vertical_stagger": 200.0,
+            "spawn_above_target": false,
+            "force_ballistic_logic": false,
+            "entry_mode": "manual_aim",
+            "interval_sec": 0.0
+        }
+    ]
+}
