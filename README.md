@@ -2,7 +2,7 @@
 
 Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strategic MIRV (1 → N)** missile behavior.
 
-> **Trạng thái kiểm thử hiện tại (`v0.6.0`):** Đã kiểm thử thực tế thành công đầy đủ **10/10 hook** — MIRV 1 → 4 bổ nhào đồng loạt thẳng trên từng tàu mục tiêu, giữ `strikeScene` mở thêm `2.0s` sau khi nổ hết đầu đạn, chặn nổ sớm (`0x3816A`), giữ máu `80/80` (`0x51DE0`), và sóng xung kích + EMP chiến lược `1000 km` (vòng đỏ sáng rõ toàn dải, thời lượng EMP tối đa `4.0h`, áp dụng độc quyền cho MIRV). Đã sao lưu bản ổn định tại `backups/v0.6.0_working/`.
+> **Trạng thái kiểm thử hiện tại (`v0.7.0`):** Đã kiểm thử thực tế thành công đầy đủ **11/11 hook** — MIRV 1 → 4 bổ nhào đồng loạt thẳng trên từng tàu mục tiêu, giữ `strikeScene` mở thêm `2.0s` sau khi nổ hết đầu đạn, chặn nổ sớm (`0x3816A`), giữ máu `80/80` (`0x51DE0`), sóng xung kích + EMP chiến lược `1000 km` (vòng đỏ sáng rõ toàn dải, thời lượng EMP tối đa `4.0h`, áp dụng độc quyền cho MIRV), sửa triệt để lỗi bóp sát thương hạt nhân lên tàu địch (`callerRVA = 0x1162D1`), và ghi log BDA chiến lược `[MIRV-BDA]` (kiểm chứng tiêu diệt **15/15 tàu địch** qua 4 hạm đội liên tiếp). Đã sao lưu bản ổn định tại `backups/v0.7.0_working/`.
 
 ---
 
@@ -29,7 +29,8 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
 6. **Sóng xung kích & EMP chiến lược độc quyền cho MIRV + Kéo dài `strikeScene` (`v0.6.0`):**
    - **Bán kính sóng chiến lược tùy chỉnh (`strategic_blast_radius_km`, mặc định `1000.0` km):** Hook `CreateStrategicExplosion` (`RVA 0xF11B0`), tính lại `Missile::m_explosive` (`+0x2F0`) theo công thức $E = 70 \times (R_{\text{km}} / 0.7)^3$ **chỉ áp dụng khi `m_oid` khớp `carrier_oid`** (không ảnh hưởng tên lửa hạt nhân thường).
    - **Vòng tròn đỏ sáng rõ suốt toàn dải (`HookExplosionRender`, `RVA 0x104BF0`):** Giữ alpha vòng sóng đỏ giảm tuyến tính mượt từ `100%` → `15%` tới tận mép `1000 km` thay vì mờ tàng hình ở ~`200 km`, và khôi phục `intensity` thật ngay sau khi vẽ.
-   - **Thời lượng EMP cân bằng cho cả địch lẫn người chơi (`emp_max_hours`, mặc định `4.0` giờ):** Hook `CalcEmpStrength` (`RVA 0x2123E0`) cho nhánh EMP (`maxCap > 100`), tạo hiệu ứng tắt radar & nhiễu EMP giảm mượt từ `4.0h` sát tâm về `0.8h` ở mép `1000 km`.
+   - **Thời lượng EMP cân bằng cho cả địch lẫn người chơi (`emp_max_hours`, mặc định `4.0` giờ):** Hook `CalcEmpStrength` (`RVA 0x2123E0`) lọc chính xác theo return address `0x1162D1` (chỉ nhánh EMP trong `Explosion::Update`, không chạm vào sát thương vật lý phá tàu tại `0xE6B75`), tạo hiệu ứng tắt radar & nhiễu EMP giảm mượt từ `4.0h` sát tâm về `0.8h` ở mép `1000 km` trong khi tàu địch vẫn ăn trọn sát thương hạt nhân (`999.0`).
+   - **Ghi log đánh giá thiệt hại chiến lược (`[MIRV-BDA]`):** Hook `ApplyNukeFleet` (`RVA 0xF0CC0`) ghi lại chính xác tên hạm đội, khoảng cách tới tâm nổ, và số tàu trước/sau khi sóng nổ quét qua (`X -> Y ship(s), Z DESTROYED, Y SURVIVED`).
    - **Kéo dài màn không kích (`strike_scene_extra_sec`, mặc định `2.0` giây):** Hook `UpdateMissileStrikeScene` (`RVA 0x2D4330`) giữ scene mở cho đến khi toàn bộ đầu đạn trong `ActiveStrikeMissilesVec` (`RVA 0x7FC73D8`) đã nổ hết, sau đó nán lại thêm `2.0s` (giới hạn an toàn tối đa `12s`).
 7. **Cấu hình động qua JSON (`Modloader/config/mirv.json`):**
    - Tự động tạo file cấu hình mặc định nếu chưa tồn tại.
@@ -43,6 +44,11 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
 ---
 
 ## Cập nhật phiên bản (Changelog)
+
+### `v0.7.0` — Fix Enemy Nuclear Blast Damage Cap & Strategic Fleet BDA Logging
+- **Sửa lỗi bóp nhầm sát thương hạt nhân lên tàu địch (`HookCalcEmpStrength`, `RVA 0x2123E0`):** Trước đây bộ lọc `maxCap > 100.0f` bắt nhầm cả lời gọi sát thương vật lý lên tàu AI (`0xE6B75`, vốn cũng truyền `maxCap = 999.0f`), khiến tàu địch chỉ nhận `~0.26` sát thương. Đã chuyển sang lọc chính xác theo `_ReturnAddress()` == `0x1162D1` (nhánh EMP duy nhất trong `Explosion::Update`), giữ nguyên sát thương vật lý hạt nhân toàn phần ở cả tâm nổ lẫn bán kính rộng.
+- **Thêm log đánh giá thiệt hại chiến lược (`HookApplyNukeFleet`, `RVA 0xF0CC0`):** Ghi `[MIRV-BDA]` trực tiếp trên bản đồ chiến lược ngay khi sóng nổ quét qua từng hạm đội, kèm thêm `blastType` (`+0x2E4`) và `exp` (`+0x2DC`) vào `[MIRV-DETONATE]`.
+- Đã kiểm thử thực tế đạt **11/11 hook `MH_OK`**, xác nhận tiêu diệt **15/15 tàu địch (0 tàu sống sót)** qua 4 hạm đội (`OSPREY`, `URAGAN`, `BURAN`, `KESTREL`) và sao lưu vào `backups/v0.7.0_working/`.
 
 ### `v0.6.0` — Strategic 1000km MIRV EMP Wave, Persistent Red Ring & Extended Strike Scene
 - **Sóng xung kích & EMP chiến lược độc quyền MIRV (`CreateStrategicExplosion`, `RVA 0xF11B0`):** Thêm `"strategic_blast_radius_km": 1000.0`, chỉ áp dụng cho `carrier_oid` (bỏ qua hoàn toàn tên lửa thường như `MDL_NUKE_01`).
@@ -89,8 +95,9 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
 | `Body::OnDestroy` | `0x23AC0` | `void __fastcall(void*)` | Chặn kích nổ sớm chỉ xét trục `X` (`0x3816A`) khi `dist2D > 300` và ghi log chẩn đoán `[MIRV-DETONATE]` |
 | `Body::SetHealth` | `0x51DE0` | `void __fastcall(void*, float)` | Chặn lệnh reset máu về `10.0` ở tick 0 (`0x3840D`) để giữ nguyên `warhead_health` cho đầu đạn MIRV |
 | `CreateStrategicExplosion` | `0xF11B0` | `void __fastcall(void*, float, uint32_t)` | Ghi đè `Missile::m_explosive` (`+0x2F0`) để chỉnh bán kính sóng chiến lược độc quyền cho MIRV |
+| `ApplyNukeFleet` | `0xF0CC0` | `void __fastcall(void*, float, float, float, uint8_t)` | Ghi log BDA chiến lược `[MIRV-BDA]` (số tàu trước/sau khi sóng nổ hạt nhân đánh trúng hạm đội) |
 | `Explosion::Render` | `0x104BF0` | `void __fastcall(void*)` | Giữ vòng tròn đỏ sóng EMP/xung kích sáng rõ suốt dải `0 km` → `R_max` |
-| `CalcEmpStrength` | `0x2123E0` | `float __fastcall(float, float, float)` | Cân bằng cường độ & thời lượng EMP (`emp_max_hours`) trên toàn bán kính cho cả địch lẫn người chơi |
+| `CalcEmpStrength` | `0x2123E0` | `float __fastcall(float, float, float)` | Cân bằng thời lượng EMP (`emp_max_hours`) chỉ tại caller `0x1162D1`, không bóp sát thương vật lý tại `0xE6B75` |
 
 ### Hàm nội bộ được gọi & Địa chỉ toàn cục / Offset Struct
 | Tên | Địa chỉ / Offset | Kiểu | Mô tả |
@@ -115,6 +122,8 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
 | `Missile::m_oid` | `+0x2B8` | `EscadraString` | Chuỗi định danh tên lửa theo layout MSVC `std::string` (`len` ở `+0x10`, `cap` ở `+0x18`, heap nếu `cap > 15`) |
 | `Missile::m_explosive` | `+0x2F0` | `float` | Cường độ nổ chiến lược dùng để tạo vòng sóng xung kích & EMP |
 | `Explosion::intensity` / `radius` / `explosive` / `is_nuclear` | `+0x24C` / `+0x254` / `+0x258` / `+0x260` | `float` / `uint8_t` | Trạng thái vòng sóng hạt nhân chiến lược (`1` đơn vị bán kính = `0.7 km`) |
+| `Body::explosive` / `blast_type` | `+0x2DC` / `+0x2E4` | `float` / `int32_t` | Cường độ nổ và loại vụ nổ của đầu đạn (`4` = nuclear) |
+| `Fleet::ship_count` | `+0x108` | `size_t` | Số lượng tàu hiện có trong hạm đội trên bản đồ chiến lược (dùng để tính BDA trước/sau nổ) |
 
 ---
 
@@ -166,6 +175,7 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
 
 | Phiên bản | Thư mục | Mô tả |
 |---|---|---|
+| `v0.7.0` | `backups/v0.7.0_working/` | Bản hoàn chỉnh 11/11 hook: sửa lỗi bóp sát thương nuke lên tàu AI (`0x1162D1`) + log BDA chiến lược `[MIRV-BDA]` (`0xF0CC0`), kiểm chứng diệt 100% tàu địch |
 | `v0.6.0` | `backups/v0.6.0_working/` | Bản hoàn chỉnh 10/10 hook: MIRV Top-Down đồng loạt + Airburst Guard + True HP 80 + EMP 1000km (4h, vòng đỏ toàn dải) + Extended Strike Scene (+2s) |
 | `v0.5.0` | `backups/v0.5.0_working/` | Spawn thẳng trên từng tàu + Đổ bộ đồng loạt thông minh + Chặn nổ sớm `0x3816A` + Giữ nguyên máu `80/80` (`0x51DE0`) |
 | `v0.4.0` | `backups/v0.4.0_working/` | MIRV 1→N + Independent Targeting + Top-Down Reentry + Staggered Formation + Health/Speed Buffs |

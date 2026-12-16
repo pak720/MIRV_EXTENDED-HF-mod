@@ -54,13 +54,16 @@ constexpr uintptr_t BodySetVelocity = 0x51E20;           // void __fastcall(void
 constexpr uintptr_t BodySetHealth = 0x51DE0;             // void __fastcall(void* body, float hp)
 constexpr uintptr_t BodyOnDestroy = 0x23AC0;             // void __fastcall(void* body) - calls Body::Explode
 constexpr uintptr_t CreateStrategicExplosion = 0xF11B0;  // void __fastcall(void* missile, float dt, uint32_t param3)
+constexpr uintptr_t ApplyNukeFleet = 0xF0CC0;            // void __fastcall(void* fleet, float explosive, float dist, float angle, uint8_t singleShip)
 constexpr uintptr_t ExplosionRender = 0x104BF0;          // void __fastcall(void* explosion)
 constexpr uintptr_t CalcEmpStrength = 0x2123E0;          // float __fastcall(float explosive, float dist, float maxCap)
+constexpr uintptr_t ExplosionUpdateEmpRet = 0x1162D1;    // return address of EMP CalcEmpStrength call inside Explosion::Update (0x1162CC)
 constexpr uintptr_t Logic10AirburstRet = 0x3816A;        // return address inside case 10 X-only airburst check
 constexpr uintptr_t Logic10InitHealthRet = 0x3840D;      // return address inside case 10 tick-0 SetHealth(10.0f)
 constexpr uintptr_t StrikeFromRight = 0x3C2B69;          // uint8_t: 0 = left (-1500), 1 = right (+1500)
 constexpr uintptr_t IncomingMissilesVec = 0x3A159C0;     // std::vector<Link> (begin at +0, end at +8)
 constexpr uintptr_t ActiveStrikeMissilesVec = 0x7FC73D8; // std::vector<Link> of live missile Bodies in strike scene
+constexpr uintptr_t ActiveStrikeShipsVec = 0x7FC7590;    // std::vector<Link> of live defending Creature* in strike scene
 constexpr uintptr_t DefendingShipsVec = 0x3FAA5D8;       // std::vector<Link> of defending Creature* in strike scene
 
 // Used only to verify SteamStub has finished decrypting .text on startup
@@ -80,6 +83,8 @@ constexpr uintptr_t BodyVelY = 0x134;           // float Body::vy
 constexpr uintptr_t BodyAngle = 0x138;          // float Body::angle
 constexpr uintptr_t BodyHealth = 0x2C8;         // float Body::m_health
 constexpr uintptr_t BodyHealthMax = 0x2CC;      // float Body::m_health_max
+constexpr uintptr_t BodyExplosive = 0x2DC;      // float Body::explosive
+constexpr uintptr_t BodyBlastType = 0x2E4;      // int32_t Body::blast_type (4 = nuclear)
 constexpr uintptr_t BodyLogic = 0x3C4;          // int32_t Body::projectile_logic
 constexpr uintptr_t MissileCount = 0x248;       // int32_t m_count in strategic Missile object
 constexpr uintptr_t MissileOid = 0x2B8;         // EscadraString m_oid in strategic Missile object
@@ -88,7 +93,14 @@ constexpr uintptr_t ExpIntensity = 0x24C;       // float Explosion::intensity (u
 constexpr uintptr_t ExpRadius = 0x254;          // float Explosion::radius (map units, 1 unit = 0.7 km)
 constexpr uintptr_t ExpExplosive = 0x258;       // float Explosion::explosive
 constexpr uintptr_t ExpIsNuclear = 0x260;       // uint8_t Explosion::is_nuclear
+constexpr uintptr_t FleetShipList = 0x100;      // std::list<Ship*>* sentinel pointer in Fleet
+constexpr uintptr_t FleetShipCount = 0x108;     // size_t ship count in Fleet
 constexpr uintptr_t BodyTargetLink = 0x490;     // Body::projectile_link_1 (guided target Link)
+constexpr uintptr_t CreatureValid = 0x48;       // int32_t Creature valid/alive flag (0 = destroyed)
+constexpr uintptr_t CreatureActive = 0xEC;      // uint8_t Creature active in tactical scene (0 = removed)
+constexpr uintptr_t CreatureBridgeHp = 0xAD4;   // float Creature bridge/core HP (<= 0.0f = destroyed)
+constexpr uintptr_t CreatureState = 0xBDC;      // int32_t Creature tactical state (7 = destroyed)
+constexpr uintptr_t CreatureDeathTime = 0xBE0;  // double Creature destruction timestamp (!= 0.0 = destroyed)
 constexpr uintptr_t CreatureNoValueFlag = 0xC19;
 constexpr uintptr_t CreaturePartsVec = 0x1330;  // std::vector<Link> of ship's Body* parts (begin +0x0, end +0x8)
 constexpr uintptr_t CreatureCombatValue = 0x15F8;
@@ -231,6 +243,7 @@ using BodySetAngleFn = void(__fastcall*)(void* body, float angle);
 using BodySetHealthFn = void(__fastcall*)(void* body, float hp);
 using BodyOnDestroyFn = void(__fastcall*)(void* body);
 using CreateStrategicExplosionFn = void(__fastcall*)(void* missile, float dt, uint32_t param3);
+using ApplyNukeFleetFn = void(__fastcall*)(void* fleet, float explosive, float dist, float angle, uint8_t singleShip);
 using ExplosionRenderFn = void(__fastcall*)(void* explosion);
 using CalcEmpStrengthFn = float(__fastcall*)(float explosive, float dist, float maxCap);
 
@@ -247,6 +260,7 @@ static BodySetAngleFn g_bodySetAngle = nullptr;
 static BodySetHealthFn g_origBodySetHealth = nullptr;
 static BodyOnDestroyFn g_origBodyOnDestroy = nullptr;
 static CreateStrategicExplosionFn g_origCreateStrategicExplosion = nullptr;
+static ApplyNukeFleetFn g_origApplyNukeFleet = nullptr;
 static ExplosionRenderFn g_origExplosionRender = nullptr;
 static CalcEmpStrengthFn g_origCalcEmpStrength = nullptr;
 static std::atomic<float> g_mirvStrategicExplosive{0.0f};
@@ -637,6 +651,7 @@ static bool __fastcall HookUpdateMissileStrikeScene() {
 
     const uint64_t now = GetTickCount64();
     const uint64_t startMs = g_mirvStrikeStartMs.load(std::memory_order_relaxed);
+
     // Hard safety cap (12s total) so the scene can never hang if a missile gets stuck.
     if (now - startMs >= 12000ULL) {
         g_mirvStrikeSceneActive.store(false, std::memory_order_relaxed);
@@ -852,9 +867,13 @@ static void __fastcall HookBodyOnDestroy(void* body) {
         }
 
         PopTrackedWarhead(body, tw);
-        Log("[MIRV-DETONATE] warhead #%zu (%p) dt=%llums pos=(%.0f, %.0f) vel=(%.0f, %.0f) hp=%.1f/%.1f logic=%d distToTarget=%.0f callerRVA=0x%llX",
-            tw.index, body, static_cast<unsigned long long>(dtMs), x, y, vx, vy, hp, hpMax, logic, dist,
-            static_cast<unsigned long long>(callerRva));
+        float explosive = 0.f;
+        int32_t blastType = 0;
+        SafeRead(b + off::BodyExplosive, explosive);
+        SafeRead(b + off::BodyBlastType, blastType);
+        Log("[MIRV-DETONATE] warhead #%zu (%p) dt=%llums pos=(%.0f, %.0f) vel=(%.0f, %.0f) hp=%.1f/%.1f logic=%d blastType=%d exp=%.2e distToTarget=%.0f callerRVA=0x%llX",
+            tw.index, body, static_cast<unsigned long long>(dtMs), x, y, vx, vy, hp, hpMax, logic,
+            blastType, explosive, dist, static_cast<unsigned long long>(callerRva));
     }
     g_origBodyOnDestroy(body);
 }
@@ -916,25 +935,48 @@ static void __fastcall HookExplosionRender(void* exp) {
     }
 }
 
+static void __fastcall HookApplyNukeFleet(void* fleet, float explosive, float dist, float angle, uint8_t singleShip) {
+    size_t shipsBefore = 0;
+    char fleetName[64] = {};
+    if (fleet) {
+        const uintptr_t f = reinterpret_cast<uintptr_t>(fleet);
+        SafeRead(f + off::FleetShipCount, shipsBefore);
+        if (!ReadEscadraString(f + off::NodeName, fleetName, sizeof(fleetName)))
+            strcpy_s(fleetName, sizeof(fleetName), "<unnamed>");
+    }
+
+    g_origApplyNukeFleet(fleet, explosive, dist, angle, singleShip);
+
+    if (fleet && shipsBefore > 0) {
+        size_t shipsAfter = 0;
+        SafeRead(reinterpret_cast<uintptr_t>(fleet) + off::FleetShipCount, shipsAfter);
+        const size_t destroyed = (shipsBefore > shipsAfter) ? (shipsBefore - shipsAfter) : 0;
+        Log("[MIRV-BDA] Strategic nuke hit fleet \"%s\" (%p) at dist=%.1fkm (exp=%.2e): %zu -> %zu ship(s) (%zu DESTROYED, %zu SURVIVED)",
+            fleetName, fleet, dist * 0.7f, explosive, shipsBefore, shipsAfter, destroyed, shipsAfter);
+    }
+}
+
 static float __fastcall HookCalcEmpStrength(float explosive, float dist, float maxCap) {
     const float orig = g_origCalcEmpStrength(explosive, dist, maxCap);
+    const uintptr_t retAddr = reinterpret_cast<uintptr_t>(_ReturnAddress());
+    const uintptr_t callerRva = (retAddr >= g_gameBase) ? (retAddr - g_gameBase) : retAddr;
+
+    // CalcEmpStrength (0x2123E0) has only two callers in HighFleet:
+    //   1. Explosion::Update (call @ 0x1162CC, ret @ 0x1162D1): fleet EMP blackout duration (maxCap = 999.0f)
+    //   2. ApplyNuclearDamageToShip (call @ 0xE6B75): physical nuclear blast damage (maxCap = 999.0f for AI, 50.0f for player)
+    // Filter strictly by callerRva == ExplosionUpdateEmpRet so physical blast damage is NEVER capped.
     const float mirvE = g_mirvStrategicExplosive.load(std::memory_order_relaxed);
-    if (g_cfg.enabled && g_cfg.strategic_blast_radius_km > 0.0f && g_cfg.emp_max_hours > 0.0f &&
+    if (callerRva == rva::ExplosionUpdateEmpRet &&
+        g_cfg.enabled && g_cfg.strategic_blast_radius_km > 0.0f && g_cfg.emp_max_hours > 0.0f &&
         mirvE > 100000.0f && std::fabs(explosive - mirvE) <= mirvE * 0.01f) {
-        // Explosion::Update passes maxCap = 999.0f for fleet EMP duration (multiplied by 15.0h / 25.0h),
-        // while FUN_1400F0CC0 passes maxCap = 50.0f for physical ship damage.
-        // Only override the EMP duration call (maxCap > 100.0f) so fleets across the entire radius
-        // get a clean, balanced EMP blackout (emp_max_hours at ground zero -> 20% at the outer rim).
-        if (maxCap > 100.0f) {
-            const float rMax = std::cbrt(explosive / 70.0f);
-            if (rMax > 0.0f && dist >= 0.0f && dist < rMax) {
-                const float progress = std::clamp(dist / rMax, 0.0f, 1.0f);
-                const float maxStrength = g_cfg.emp_max_hours / 15.0f;
-                const float empStrength = std::clamp(1.0f - progress * 0.80f, 0.20f, 1.0f) * maxStrength;
-                Log("[MIRV-EMP-HIT] fleet at dist=%.1fkm / %.1fkm: emp=%.2fh (strength %.4f -> %.4f)",
-                    dist * 0.7f, rMax * 0.7f, empStrength * 15.0f, orig, empStrength);
-                return empStrength;
-            }
+        const float rMax = std::cbrt(explosive / 70.0f);
+        if (rMax > 0.0f && dist >= 0.0f && dist < rMax) {
+            const float progress = std::clamp(dist / rMax, 0.0f, 1.0f);
+            const float maxStrength = g_cfg.emp_max_hours / 15.0f;
+            const float empStrength = std::clamp(1.0f - progress * 0.80f, 0.20f, 1.0f) * maxStrength;
+            Log("[MIRV-EMP-HIT] fleet at dist=%.1fkm / %.1fkm: emp=%.2fh (strength %.4f -> %.4f)",
+                dist * 0.7f, rMax * 0.7f, empStrength * 15.0f, orig, empStrength);
+            return empStrength;
         }
     }
     return orig;
@@ -1119,6 +1161,9 @@ static DWORD WINAPI InitThread(LPVOID) {
     const bool hStratExp = CreateEntryHook(
         g_gameBase, rva::CreateStrategicExplosion, reinterpret_cast<void*>(&HookCreateStrategicExplosion),
         reinterpret_cast<void**>(&g_origCreateStrategicExplosion), "CreateStrategicExplosion");
+    const bool hNukeFleet = CreateEntryHook(
+        g_gameBase, rva::ApplyNukeFleet, reinterpret_cast<void*>(&HookApplyNukeFleet),
+        reinterpret_cast<void**>(&g_origApplyNukeFleet), "ApplyNukeFleet");
     const bool hExpRender = CreateEntryHook(
         g_gameBase, rva::ExplosionRender, reinterpret_cast<void*>(&HookExplosionRender),
         reinterpret_cast<void**>(&g_origExplosionRender), "ExplosionRender");
@@ -1126,8 +1171,8 @@ static DWORD WINAPI InitThread(LPVOID) {
         g_gameBase, rva::CalcEmpStrength, reinterpret_cast<void*>(&HookCalcEmpStrength),
         reinterpret_cast<void**>(&g_origCalcEmpStrength), "CalcEmpStrength");
 
-    Log("[init] hooks: strikeScene=%d strikeUpd=%d craftsVsMissile=%d definePart=%d assignTarget=%d bodyDestroy=%d bodySetHealth=%d stratExp=%d expRender=%d empStr=%d",
-        hStrike, hStrikeUpd, hCrafts, hDefine, hTarget, hDestroy, hHealth, hStratExp, hExpRender, hEmpStr);
+    Log("[init] hooks: strikeScene=%d strikeUpd=%d craftsVsMissile=%d definePart=%d assignTarget=%d bodyDestroy=%d bodySetHealth=%d stratExp=%d nukeFleet=%d expRender=%d empStr=%d",
+        hStrike, hStrikeUpd, hCrafts, hDefine, hTarget, hDestroy, hHealth, hStratExp, hNukeFleet, hExpRender, hEmpStr);
     if (hStrike) {
         Log("[init] MIRV ready! Launch 1 %s on the strategic map -> %d %s will dive in the strike scene.",
             g_cfg.carrier_oids.empty() ? "<none>" : g_cfg.carrier_oids.front().c_str(),
