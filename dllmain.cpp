@@ -337,6 +337,18 @@ static std::vector<ActiveManualWarhead> g_manualActiveWarheads;
 static std::atomic<bool> g_manualAimActive{false};
 static std::atomic<float> g_manualAimWorldX{0.0f};
 static std::atomic<float> g_manualAimWorldY{0.0f};
+static std::atomic<float> g_manualCursorScreenX{0.0f};
+static std::atomic<float> g_manualCursorScreenY{0.0f};
+static std::atomic<bool> g_manualAutoMode{false};
+static uintptr_t g_autoCurrentTargetShip = 0;
+static bool g_autoHasTarget = false;
+static float g_autoTargetX = 0.0f;
+static float g_autoTargetY = 50.0f;
+static size_t g_autoNextShipIdx = 0;
+static uint64_t g_autoWaitUntilMs = 0;
+static uint64_t g_autoLockSinceMs = 0;
+static uint64_t g_autoLastTickMs = 0;
+static uint32_t g_autoRngState = 0x13579BDFu;
 static std::atomic<float> g_manualDiveSpeed{3600.0f};
 static std::atomic<size_t> g_manualFiredCount{0};
 static std::atomic<size_t> g_manualTotalCount{0};
@@ -549,6 +561,38 @@ static bool SafeCallGetCursorScreenPos(float& outX, float& outY) {
     return SafeCallGetNodeScreenPos(reinterpret_cast<void*>(cursorNode), outX, outY);
 }
 
+constexpr float kAutoBtnX = 24.0f;
+constexpr float kAutoBtnY = 74.0f;
+constexpr float kAutoBtnW = 148.0f;
+constexpr float kAutoBtnH = 34.0f;
+
+static bool IsPointInAutoBtn(float sx, float sy) {
+    return sx >= kAutoBtnX && sx <= (kAutoBtnX + kAutoBtnW) &&
+           sy >= kAutoBtnY && sy <= (kAutoBtnY + kAutoBtnH);
+}
+
+static uint32_t AutoNextRand() {
+    uint32_t x = g_autoRngState;
+    if (x == 0) x = 0x2468ACE1u;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    g_autoRngState = x;
+    return x;
+}
+
+static void ResetAutoTargetingState() {
+    g_manualAutoMode.store(false, std::memory_order_relaxed);
+    g_autoCurrentTargetShip = 0;
+    g_autoHasTarget = false;
+    g_autoTargetX = 0.0f;
+    g_autoTargetY = 50.0f;
+    g_autoNextShipIdx = 0;
+    g_autoWaitUntilMs = 0;
+    g_autoLockSinceMs = 0;
+    g_autoLastTickMs = 0;
+}
+
 static void UpdateManualAimCursor() {
     float sx = 0.0f, sy = 0.0f;
     bool gotScreen = SafeCallGetCursorScreenPos(sx, sy);
@@ -575,6 +619,14 @@ static void UpdateManualAimCursor() {
                          : static_cast<float>(pt.y);
     }
 
+    g_manualCursorScreenX.store(sx, std::memory_order_relaxed);
+    g_manualCursorScreenY.store(sy, std::memory_order_relaxed);
+
+    // When Auto-Targeting is active, the auto state machine drives the aiming laser world X/Y.
+    if (g_manualAutoMode.load(std::memory_order_relaxed)) {
+        return;
+    }
+
     float wx = sx, wy = sy;
     if (SafeCallScreenToWorld(wx, wy)) {
         g_manualAimWorldX.store(std::clamp(wx, -4000.0f, 4000.0f), std::memory_order_relaxed);
@@ -584,6 +636,7 @@ static void UpdateManualAimCursor() {
 
 static void ClearManualAimState() {
     g_manualAimActive.store(false, std::memory_order_relaxed);
+    ResetAutoTargetingState();
     AcquireSRWLockExclusive(&g_manualLock);
     g_manualReserveWarheads.clear();
     g_manualActiveWarheads.clear();
@@ -988,6 +1041,46 @@ static void __fastcall HookInitMissileStrikeScene() {
     }
 }
 
+struct StrikeTargetInfo {
+    uintptr_t ship = 0;
+    float worldX = 0.0f;
+    float worldY = 0.0f;
+};
+
+static std::vector<StrikeTargetInfo> CollectAliveStrikeTargets() {
+    std::vector<StrikeTargetInfo> out;
+    auto scanVec = [&](uintptr_t vecRva) {
+        uintptr_t begin = 0, end = 0;
+        if (!SafeRead(g_gameBase + vecRva, begin) || !SafeRead(g_gameBase + vecRva + 8, end) ||
+            begin == 0 || end <= begin) {
+            return;
+        }
+        const size_t rawCount = static_cast<size_t>((end - begin) / off::LinkStride);
+        const size_t capped = std::min<size_t>(rawCount, 128);
+        for (size_t i = 0; i < capped; ++i) {
+            uintptr_t ship = 0;
+            if (!SafeRead(begin + i * off::LinkStride + off::LinkTarget, ship) || ship == 0) continue;
+            if (!SafeCallIsShipAlive(reinterpret_cast<void*>(ship))) continue;
+
+            float sx = 0.f, sy = 0.f;
+            if (!SafeCallGetNodeScreenPos(reinterpret_cast<void*>(ship), sx, sy)) continue;
+            float wx = sx, wy = sy;
+            if (!SafeCallScreenToWorld(wx, wy)) continue;
+            if (!std::isfinite(wx) || !std::isfinite(wy)) continue;
+
+            out.push_back({ship, std::clamp(wx, -3500.0f, 3500.0f), std::clamp(wy, -2500.0f, 250.0f)});
+        }
+    };
+
+    scanVec(rva::DefendingShipsVec);
+    if (out.empty()) {
+        scanVec(rva::ActiveStrikeShipsVec);
+    }
+    std::sort(out.begin(), out.end(),
+              [](const StrikeTargetInfo& a, const StrikeTargetInfo& b) { return a.worldX < b.worldX; });
+    return out;
+}
+
 static bool __fastcall HookUpdateMissileStrikeScene() {
     const bool keepOpen = g_origUpdateMissileStrike();
     if (!g_mirvStrikeSceneActive.load(std::memory_order_relaxed)) {
@@ -997,7 +1090,7 @@ static bool __fastcall HookUpdateMissileStrikeScene() {
     const uint64_t now = GetTickCount64();
     const uint64_t startMs = g_mirvStrikeStartMs.load(std::memory_order_relaxed);
 
-    // Manual vertical laser aiming loop: hold reserve warheads off-screen and release 1 per LMB click.
+    // Manual / Auto vertical laser aiming loop: hold reserve warheads off-screen and release 1 per click or auto-lock.
     if (g_manualAimActive.load(std::memory_order_relaxed)) {
         UpdateManualAimCursor();
 
@@ -1005,7 +1098,110 @@ static bool __fastcall HookUpdateMissileStrikeScene() {
         size_t remaining = 0;
         const bool lmbDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
         const bool wasDown = g_manualLmbWasDown.exchange(lmbDown, std::memory_order_relaxed);
-        const bool wantFire = lmbDown && !wasDown && (now - g_manualLastFireMs.load(std::memory_order_relaxed) >= 120ULL);
+        const bool lmbClick = lmbDown && !wasDown;
+
+        // Check click on top-left AUTO button first (consumes click so it never fires a stray warhead).
+        bool clickedAutoBtn = false;
+        if (lmbClick) {
+            const float csx = g_manualCursorScreenX.load(std::memory_order_relaxed);
+            const float csy = g_manualCursorScreenY.load(std::memory_order_relaxed);
+            if (IsPointInAutoBtn(csx, csy)) {
+                clickedAutoBtn = true;
+                const bool newAuto = !g_manualAutoMode.load(std::memory_order_relaxed);
+                g_manualAutoMode.store(newAuto, std::memory_order_relaxed);
+                g_autoCurrentTargetShip = 0;
+                g_autoHasTarget = false;
+                g_autoLockSinceMs = 0;
+                g_autoWaitUntilMs = now + 80ULL;
+                g_autoLastTickMs = now;
+                g_autoRngState = static_cast<uint32_t>(now ^ 0x9E3779B9ULL);
+                Log("[MIRV-AUTO] Auto-targeting %s", newAuto ? "ENABLED" : "DISABLED");
+            }
+        }
+
+        bool wantFire = false;
+        if (g_manualAutoMode.load(std::memory_order_relaxed)) {
+            const float dtSec = (g_autoLastTickMs > 0)
+                                    ? std::clamp(static_cast<float>(now - g_autoLastTickMs) * 0.001f, 0.0f, 0.05f)
+                                    : 0.016f;
+            g_autoLastTickMs = now;
+
+            AcquireSRWLockShared(&g_manualLock);
+            const size_t avail = g_manualReserveWarheads.size();
+            ReleaseSRWLockShared(&g_manualLock);
+
+            if (avail > 0 && now >= g_autoWaitUntilMs) {
+                if (!g_autoHasTarget) {
+                    const auto targets = CollectAliveStrikeTargets();
+                    if (!targets.empty()) {
+                        const StrikeTargetInfo& chosen = targets[g_autoNextShipIdx % targets.size()];
+                        ++g_autoNextShipIdx;
+                        g_autoCurrentTargetShip = chosen.ship;
+                        g_autoTargetX = chosen.worldX;
+                        g_autoTargetY = chosen.worldY;
+                        g_autoHasTarget = true;
+                        g_autoLockSinceMs = 0;
+                    } else {
+                        // All enemy ships destroyed: pick random X in [-1400, +1400] for remaining warheads.
+                        const float u = static_cast<float>(AutoNextRand() & 0xFFFFu) / 65535.0f;
+                        g_autoCurrentTargetShip = 0;
+                        g_autoTargetX = -1400.0f + u * 2800.0f;
+                        g_autoTargetY = 50.0f;
+                        g_autoHasTarget = true;
+                        g_autoLockSinceMs = 0;
+                    }
+                } else if (g_autoCurrentTargetShip != 0) {
+                    // Refresh live position of locked ship (or immediately re-target if it just died).
+                    if (!SafeCallIsShipAlive(reinterpret_cast<void*>(g_autoCurrentTargetShip))) {
+                        g_autoHasTarget = false;
+                        g_autoCurrentTargetShip = 0;
+                        g_autoLockSinceMs = 0;
+                    } else {
+                        float sx = 0.f, sy = 0.f;
+                        if (SafeCallGetNodeScreenPos(reinterpret_cast<void*>(g_autoCurrentTargetShip), sx, sy)) {
+                            float wx = sx, wy = sy;
+                            if (SafeCallScreenToWorld(wx, wy) && std::isfinite(wx) && std::isfinite(wy)) {
+                                g_autoTargetX = std::clamp(wx, -3500.0f, 3500.0f);
+                                g_autoTargetY = std::clamp(wy, -2500.0f, 250.0f);
+                            }
+                        }
+                    }
+                }
+
+                if (g_autoHasTarget) {
+                    float curX = g_manualAimWorldX.load(std::memory_order_relaxed);
+                    float curY = g_manualAimWorldY.load(std::memory_order_relaxed);
+                    const float maxStepX = 3200.0f * dtSec;
+                    const float maxStepY = 2400.0f * dtSec;
+                    const float dx = g_autoTargetX - curX;
+                    const float dy = g_autoTargetY - curY;
+
+                    if (std::fabs(dx) <= maxStepX) curX = g_autoTargetX;
+                    else curX += (dx > 0.0f ? maxStepX : -maxStepX);
+
+                    if (std::fabs(dy) <= maxStepY) curY = g_autoTargetY;
+                    else curY += (dy > 0.0f ? maxStepY : -maxStepY);
+
+                    g_manualAimWorldX.store(curX, std::memory_order_relaxed);
+                    g_manualAimWorldY.store(curY, std::memory_order_relaxed);
+
+                    if (std::fabs(g_autoTargetX - curX) <= 8.0f) {
+                        if (g_autoLockSinceMs == 0) {
+                            g_autoLockSinceMs = now;
+                        } else if (now - g_autoLockSinceMs >= 90ULL) {
+                            wantFire = true;
+                            g_autoHasTarget = false;
+                            g_autoCurrentTargetShip = 0;
+                            g_autoLockSinceMs = 0;
+                            // Wait ~480ms so the diving warhead impacts and IsShipAlive updates before next pick.
+                            g_autoWaitUntilMs = now + 480ULL;
+                        }
+                    }
+                }
+            }
+        } else if (!clickedAutoBtn) {
+            wantFire = lmbClick && (now - g_manualLastFireMs.load(std::memory_order_relaxed) >= 120ULL);
+        }
 
         AcquireSRWLockExclusive(&g_manualLock);
         if (wantFire && !g_manualReserveWarheads.empty()) {
@@ -1521,20 +1717,23 @@ static void __fastcall HookHudRender(void* hud) {
     ReleaseSRWLockShared(&g_manualLock);
 
     bool worldOk = true;
+    const bool autoOn = g_manualAutoMode.load(std::memory_order_relaxed);
     if (remaining > 0) {
         const float ax = g_manualAimWorldX.load(std::memory_order_relaxed);
         const float ay = g_manualAimWorldY.load(std::memory_order_relaxed);
 
-        // Ultra-thin hairline vertical white aiming laser from top edge of screen to ground
-        worldOk = SafeCallDrawLineWorld(ax, -4500.0f, ax, 250.0f, 1.8f, 0x2699DDFF) && worldOk;
-        worldOk = SafeCallDrawLineWorld(ax, -4500.0f, ax, 250.0f, 0.6f, 0xEEFFFFFF) && worldOk;
+        // Ultra-thin hairline vertical aiming laser from top edge of screen to ground
+        const uint32_t glowCol = autoOn ? 0x3855FF88 : 0x2699DDFF;
+        const uint32_t coreCol = autoOn ? 0xEEAAFFCC : 0xEEFFFFFF;
+        worldOk = SafeCallDrawLineWorld(ax, -4500.0f, ax, 250.0f, 1.8f, glowCol) && worldOk;
+        worldOk = SafeCallDrawLineWorld(ax, -4500.0f, ax, 250.0f, 0.6f, coreCol) && worldOk;
 
-        // Crosshair reticle at cursor elevation along the vertical laser
-        SafeCallDrawLineWorld(ax - 24.0f, ay, ax + 24.0f, ay, 1.0f, 0xEEFFFFFF);
-        SafeCallDrawLineWorld(ax - 10.0f, ay - 10.0f, ax + 10.0f, ay - 10.0f, 1.0f, 0xCCFFFFFF);
-        SafeCallDrawLineWorld(ax - 10.0f, ay + 10.0f, ax + 10.0f, ay + 10.0f, 1.0f, 0xCCFFFFFF);
-        SafeCallDrawLineWorld(ax - 10.0f, ay - 10.0f, ax - 10.0f, ay + 10.0f, 1.0f, 0xCCFFFFFF);
-        SafeCallDrawLineWorld(ax + 10.0f, ay - 10.0f, ax + 10.0f, ay + 10.0f, 1.0f, 0xCCFFFFFF);
+        // Crosshair reticle at target/cursor elevation along the vertical laser
+        SafeCallDrawLineWorld(ax - 24.0f, ay, ax + 24.0f, ay, 1.0f, coreCol);
+        SafeCallDrawLineWorld(ax - 10.0f, ay - 10.0f, ax + 10.0f, ay - 10.0f, 1.0f, coreCol);
+        SafeCallDrawLineWorld(ax - 10.0f, ay + 10.0f, ax + 10.0f, ay + 10.0f, 1.0f, coreCol);
+        SafeCallDrawLineWorld(ax - 10.0f, ay - 10.0f, ax - 10.0f, ay + 10.0f, 1.0f, coreCol);
+        SafeCallDrawLineWorld(ax + 10.0f, ay - 10.0f, ax + 10.0f, ay + 10.0f, 1.0f, coreCol);
     }
 
     // Top-left HUD panel: "Warheads: X" rendered inside active HUD::Render pass with native game font
@@ -1555,6 +1754,23 @@ static void __fastcall HookHudRender(void* hud) {
     std::snprintf(hudBuf, sizeof(hudBuf), "Warheads: %zu", remaining);
     void* fontPtr = nullptr;
     const char* fontName = SafeDrawHudText(bx + 14.0f, by + 10.0f, 0, 1.0f, textCol, hudBuf, fontPtr);
+
+    // Clickable "AUTO" toggle button directly below the Warheads counter
+    const float csx = g_manualCursorScreenX.load(std::memory_order_relaxed);
+    const float csy = g_manualCursorScreenY.load(std::memory_order_relaxed);
+    const bool hovered = IsPointInAutoBtn(csx, csy);
+    const uint32_t btnFill = autoOn ? 0xCC102A18 : (hovered ? 0xCC222C34 : 0xB8101418);
+    const uint32_t btnBorder = autoOn ? 0xEE55FF88 : (hovered ? 0xFFFFFFFF : 0xCCFFCC55);
+    const uint32_t btnText = autoOn ? 0xFF66FF99 : (hovered ? 0xFFFFFFFF : 0xFFFFE066);
+
+    SafeCallDrawLineScreen(kAutoBtnX, kAutoBtnY + kAutoBtnH * 0.5f, kAutoBtnX + kAutoBtnW, kAutoBtnY + kAutoBtnH * 0.5f, kAutoBtnH, btnFill);
+    SafeCallDrawLineScreen(kAutoBtnX, kAutoBtnY, kAutoBtnX + kAutoBtnW, kAutoBtnY, 1.5f, btnBorder);
+    SafeCallDrawLineScreen(kAutoBtnX, kAutoBtnY + kAutoBtnH, kAutoBtnX + kAutoBtnW, kAutoBtnY + kAutoBtnH, 1.5f, btnBorder);
+    SafeCallDrawLineScreen(kAutoBtnX, kAutoBtnY, kAutoBtnX, kAutoBtnY + kAutoBtnH, 1.5f, btnBorder);
+    SafeCallDrawLineScreen(kAutoBtnX + kAutoBtnW, kAutoBtnY, kAutoBtnX + kAutoBtnW, kAutoBtnY + kAutoBtnH, 1.5f, btnBorder);
+
+    void* btnFontPtr = nullptr;
+    SafeDrawHudText(kAutoBtnX + 14.0f, kAutoBtnY + 6.0f, 0, 0.95f, btnText, autoOn ? "AUTO: ON" : "AUTO", btnFontPtr);
 
     bool expected = false;
     if (g_manualRenderLogged.compare_exchange_strong(expected, true, std::memory_order_relaxed)) {

@@ -2,7 +2,7 @@
 
 Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strategic MIRV (1 → N)** missile behavior.
 
-> **Trạng thái kiểm thử hiện tại (`v0.8.2`):** Đã kiểm thử thực tế thành công đầy đủ **12/12 hook** — hỗ trợ đồng thời 2 biến thể MIRV độc lập qua mảng `variants`: **Nuclear MIRV (`MDL_R3_MIRV_SILO` → 6× `MDL_NUKE_04`, 4 quả nhắm thẳng từng tàu + 2 quả bọc sườn trái/phải `x = ±1250`, bổ nhào siêu thanh `3600 u/s`, sóng xung kích + EMP `1000 km`)** và **Conventional MIRV (`MDL_R3_MIRV_CONV_SILO` → 6× `MDL_MIRV_X32_CONV`, chế độ ngắm laser dọc thủ công `manual_aim` `20000 u/s` + HUD `Warheads: X` góc trên trái)**, cùng **khung vuông vàng highlight toàn bộ mục tiêu còn sống trong strike scene** (dùng `GetNodeScreenPos` `0x48B10` ngay trong `HUD::Render`) và cơ chế phá trần tốc độ Box2D (`2000 u/s`) kèm Bullet CCD không xuyên tàu. Đã sao lưu bản ổn định tại `backups/v0.8.2_working/`.
+> **Trạng thái kiểm thử hiện tại (`v0.9.0`):** Đã kiểm thử thực tế thành công đầy đủ **12/12 hook** — hỗ trợ đồng thời 2 biến thể MIRV độc lập qua mảng `variants`: **Nuclear MIRV (`MDL_R3_MIRV_SILO` → 6× `MDL_NUKE_04`, 4 quả nhắm thẳng từng tàu + 2 quả bọc sườn trái/phải `x = ±1250`, bổ nhào siêu thanh `3600 u/s`, sóng xung kích + EMP `1000 km`)** và **Conventional MIRV (`MDL_R3_MIRV_CONV_SILO` → 6× `MDL_MIRV_X32_CONV`, chế độ ngắm laser dọc `manual_aim` `20000 u/s` + HUD `Warheads: X` + nút `AUTO` tự động dò tâm khung vàng và phóng từng quả)**, cùng **khung vuông vàng highlight toàn bộ mục tiêu còn sống trong strike scene** (dùng `GetNodeScreenPos` `0x48B10` ngay trong `HUD::Render`) và cơ chế phá trần tốc độ Box2D (`2000 u/s`) kèm Bullet CCD không xuyên tàu. Đã sao lưu bản ổn định tại `backups/v0.9.0_working/`.
 
 ---
 
@@ -35,7 +35,7 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
 7. **Biến thể Conventional MIRV (`MDL_R3_MIRV_CONV_SILO`) & Chế độ ngắm thủ công `manual_aim` (`v0.8.0`):**
    - **Linh kiện & đầu đạn tách biệt hoàn toàn:** Thêm silo riêng `MDL_R3_MIRV_CONV_SILO` (dùng chung sprite `nuke_r3_mirv`, giá `5000`, thêm vào `OL.seria`, `parts.seria`, `Shipworks.json`) và đầu đạn con riêng `MDL_MIRV_X32_CONV` (`explosive = 1900`, `ap = 180`), không làm thay đổi `MDL_NUKE_X32_CONV` gốc của game.
    - **Ngắm laser thẳng đứng & Bấm chuột phóng từng quả (`entry_mode: "manual_aim"`):** Hook `HUD::Render` (`RVA 0x29A7D0`) để vẽ tia laser dọc từ mép trên màn hình xuống đất (lõi trắng `0.6px` + viền sáng xanh `1.8px` + tâm ngắm chữ thập) bám theo con trỏ ảo nội bộ của game (`DAT_1403C0D40` qua `GetNodeScreenPos` `0x48B10` + `ScreenToWorld` `0x1A8670`). Bấm chuột trái để phóng lần lượt từng đầu đạn lao thẳng đứng xuống mục tiêu (`logic = 0`, tự nạp `explosive/ap/blastType = 1`), scene tự giữ mở đến khi bắn hết và mọi đầu đạn nổ xong + `strike_scene_extra_sec`.
-   - **HUD đếm đầu đạn góc trên trái (`Warheads: X`) & Khung vuông vàng highlight mục tiêu (`v0.8.1`):** Vẽ trực tiếp bên trong `HUD::Render` (`RVA 0x29A7D0`) bảng `Warheads: X` bằng font native (`vcr_21` / `dinpro_*`) và khung vuông màu vàng sáng `52×52 px` (`#FFF070`) bám chính xác từng tàu địch còn sống qua `GetNodeScreenPos` (`RVA 0x48B10`) trong cả strike scene Nuclear MIRV lẫn CONV MIRV (tự động tắt khi tàu bị tiêu diệt).
+   - **HUD đếm đầu đạn góc trên trái (`Warheads: X`), nút `AUTO` & Khung vuông vàng highlight mục tiêu (`v0.8.1` → `v0.9.0`):** Vẽ trực tiếp bên trong `HUD::Render` (`RVA 0x29A7D0`) bảng `Warheads: X` bằng font native (`vcr_21` / `dinpro_*`), nút bấm **`AUTO`** (`AUTO` ↔ `AUTO: ON`) ngay phía dưới và khung vuông màu vàng sáng `52×52 px` (`#FFF070`) bám chính xác từng tàu địch còn sống qua `GetNodeScreenPos` (`RVA 0x48B10`) trong cả strike scene Nuclear MIRV lẫn CONV MIRV. Khi bật `AUTO`, tia laser chuyển xanh lục, trượt mượt (`3200 u/s`) tới đúng tâm từng khung vàng, khóa `90ms`, tự phóng 1 quả rồi chờ `480ms` xác nhận tàu chết trước khi chuyển mục tiêu tiếp theo; nếu địch đã chết hết thì bắn nốt warheads dư ngẫu nhiên trong `[-1400, +1400]` rồi tự thoát scene.
    - **Cơ chế phá trần tốc độ Box2D (`2000 u/s` → `5000`–`20000 u/s`) cho cả 2 loại MIRV:** Vượt giới hạn cứng `100 m/s` (`2000 u/s`) của Box2D bằng cách cập nhật vị trí siêu thanh ở vùng không trung (`y < -150`) rồi bàn giao cho Box2D Bullet CCD (`e_bulletFlag = 0x0008`) khi vào vùng tàu (`y >= -150`) để nổ chuẩn xác không bị xuyên vỏ tàu.
 8. **Cấu hình động đa biến thể qua JSON (`Modloader/config/mirv.json`):**
    - Tự động tạo file cấu hình mặc định nếu chưa tồn tại.
@@ -49,6 +49,12 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
 ---
 
 ## Cập nhật phiên bản (Changelog)
+
+### `v0.9.0` — CONV MIRV Auto-Targeting Mode (`AUTO` Button)
+- **Thêm nút bật/tắt `AUTO` ngay dưới khung `WARHEADS: X` (`(24, 74)`, `148×34 px`):** Có hiệu ứng sáng viền khi rê chuột vào; bấm chuột trái để chuyển đổi `AUTO` ↔ `AUTO: ON` (viền xanh lục), chặn click không phóng nhầm đầu đạn.
+- **Tự động dò tâm khung vàng & phóng theo nhịp xác nhận tiêu diệt:** Khi bật `AUTO`, tia laser chuyển viền xanh lục, trượt mượt (`3200 u/s`) tới đúng tâm `(X, Y)` từng tàu địch còn sống (`CollectAliveStrikeTargets` dùng `GetNodeScreenPos` + `ScreenToWorld`, bám theo tàu di chuyển), giữ khóa `90ms`, phóng 1 đầu đạn rồi chờ `480ms` để đạn nổ và cập nhật `IsShipAlive` trước khi sang tàu tiếp theo.
+- **Tự xả nốt đạn dư khi địch đã chết hết:** Nếu hết tàu địch còn sống mà vẫn còn warheads dự trữ, tia laser tự chọn tọa độ `X` ngẫu nhiên trong `[-1400, +1400]` bắn nốt cho đến `0` rồi tự thoát scene.
+- Đã kiểm thử thực tế 18/18 đầu đạn qua 3 đợt liên tiếp không lỗi và sao lưu vào `backups/v0.9.0_working/`.
 
 ### `v0.8.2` — Nuclear MIRV 6-Warhead Salvo with Left/Right Flankers (`3600 u/s`)
 - **Nâng số đầu đạn Nuclear MIRV (`MDL_R3_MIRV_SILO`) từ `4` → `6` quả (`warhead_dive_speed: 3600.0`):**
@@ -227,6 +233,7 @@ Native C++20 DLL mod for **HighFleet (Steam v1.163)** implementing true **Strate
 
 | Phiên bản | Thư mục | Mô tả |
 |---|---|---|
+| `v0.9.0` | `backups/v0.9.0_working/` | Thêm chế độ **Auto-Targeting** cho CONV MIRV: nút `AUTO` góc trên trái, tia laser xanh trượt mượt khóa tâm từng khung vàng (`480ms` xác nhận diệt tàu), tự bắn random nốt đạn dư |
 | `v0.8.2` | `backups/v0.8.2_working/` | Nâng Nuclear MIRV lên 6 đầu đạn (`3600 u/s`): 4 quả trên mục tiêu + 2 quả bọc sườn mép trên trái/phải (`x = ±1250`) |
 | `v0.8.1` | `backups/v0.8.1_working/` | Bản `v0.8.0` + khung vuông màu vàng `52×52 px` highlight toàn bộ tàu mục tiêu còn sống trong strike scene (dùng `GetNodeScreenPos` `0x48B10`) |
 | `v0.8.0` | `backups/v0.8.0_working/` | Bản hoàn chỉnh 12/12 hook: thêm biến thể CONV MIRV (`manual_aim` laser dọc + HUD `Warheads: X` trong `HUD::Render` `0x29A7D0`), phá trần tốc độ Box2D (`5000 u/s` Nuke / `20000 u/s` CONV) + Bullet CCD |
